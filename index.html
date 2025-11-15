@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#7c3aed">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Crypto Portfolio</title>
+  
+  <!-- PWA Manifest -->
+  <link rel="manifest" href="manifest.json">
+  
+  <!-- Icons -->
+  <link rel="icon" type="image/png" sizes="192x192" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='0.9em' font-size='90'>📊</text></svg>">
+  
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+      overscroll-behavior: none;
+    }
+    input, button {
+      -webkit-appearance: none;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .no-scrollbar::-webkit-scrollbar {
+      display: none;
+    }
+    .no-scrollbar {
+      -ms-overflow-style: none;
+      scrollbar-width: none;
+    }
+  </style>
+</head>
+<body class="bg-slate-900">
+  <div id="app"></div>
+  
+  <script type="module">
+    import React, { useState, useEffect } from 'https://cdn.skypack.dev/react@18.2.0';
+    import ReactDOM from 'https://cdn.skypack.dev/react-dom@18.2.0/client';
+    
+    // Storage Mock (αντικατάσταση για localStorage)
+    window.storage = {
+      async get(key) {
+        const value = localStorage.getItem(key);
+        return value ? { key, value } : null;
+      },
+      async set(key, value) {
+        localStorage.setItem(key, value);
+        return { key, value };
+      },
+      async delete(key) {
+        localStorage.removeItem(key);
+        return { key, deleted: true };
+      }
+    };
+
+    function CryptoPortfolio() {
+      const [tokens, setTokens] = useState([]);
+      const [usdcBalance, setUsdcBalance] = useState(0);
+      const [prices, setPrices] = useState({});
+      const [eurRate, setEurRate] = useState(0);
+      const [loading, setLoading] = useState(false);
+      const [installPrompt, setInstallPrompt] = useState(null);
+      
+      const [newToken, setNewToken] = useState('');
+      const [newAmount, setNewAmount] = useState('');
+      const [newBuyPrice, setNewBuyPrice] = useState('');
+
+      useEffect(() => {
+        loadData();
+        fetchPrices();
+        const interval = setInterval(fetchPrices, 30000);
+        
+        // PWA Install Prompt
+        window.addEventListener('beforeinstallprompt', (e) => {
+          e.preventDefault();
+          setInstallPrompt(e);
+        });
+        
+        return () => clearInterval(interval);
+      }, []);
+
+      const loadData = async () => {
+        try {
+          const tokensData = await window.storage.get('crypto-tokens');
+          const usdcData = await window.storage.get('crypto-usdc');
+          
+          if (tokensData) setTokens(JSON.parse(tokensData.value));
+          if (usdcData) setUsdcBalance(parseFloat(usdcData.value));
+        } catch (error) {
+          console.log('Πρώτη φόρτωση');
+        }
+      };
+
+      const saveData = async (newTokens, newUsdc) => {
+        try {
+          await window.storage.set('crypto-tokens', JSON.stringify(newTokens));
+          await window.storage.set('crypto-usdc', newUsdc.toString());
+        } catch (error) {
+          console.error('Σφάλμα αποθήκευσης:', error);
+        }
+      };
+
+      const fetchPrices = async () => {
+        setLoading(true);
+        try {
+          const eurResponse = await fetch('https://api.binance.com/api/v3/ticker/price?symbol=EURUSDT');
+          const eurData = await eurResponse.json();
+          setEurRate(parseFloat(eurData.price));
+
+          const symbolsResponse = await fetch('https://api.binance.com/api/v3/ticker/price');
+          const allPrices = await symbolsResponse.json();
+          
+          const priceMap = {};
+          allPrices.forEach(item => {
+            priceMap[item.symbol] = parseFloat(item.price);
+          });
+          
+          setPrices(priceMap);
+        } catch (error) {
+          console.error('Σφάλμα φόρτωσης τιμών:', error);
+        }
+        setLoading(false);
+      };
+
+      const installApp = async () => {
+        if (installPrompt) {
+          installPrompt.prompt();
+          const result = await installPrompt.userChoice;
+          setInstallPrompt(null);
+        }
+      };
+
+      const addToken = () => {
+        if (!newToken || !newAmount || !newBuyPrice) return;
+        
+        const token = newToken.toUpperCase();
+        const updatedTokens = [...tokens, {
+          id: Date.now(),
+          symbol: token,
+          amount: parseFloat(newAmount),
+          buyPrice: parseFloat(newBuyPrice)
+        }];
+        
+        setTokens(updatedTokens);
+        saveData(updatedTokens, usdcBalance);
+        
+        setNewToken('');
+        setNewAmount('');
+        setNewBuyPrice('');
+      };
+
+      const removeToken = (id) => {
+        const updatedTokens = tokens.filter(t => t.id !== id);
+        setTokens(updatedTokens);
+        saveData(updatedTokens, usdcBalance);
+      };
+
+      const updateUsdc = (value) => {
+        const newValue = parseFloat(value) || 0;
+        setUsdcBalance(newValue);
+        saveData(tokens, newValue);
+      };
+
+      const getCurrentPrice = (symbol) => {
+        return prices[`${symbol}USDT`] || 0;
+      };
+
+      const calculateTokenValue = (token) => {
+        const currentPrice = getCurrentPrice(token.symbol);
+        return token.amount * currentPrice;
+      };
+
+      const calculateProfit = (token) => {
+        const currentPrice = getCurrentPrice(token.symbol);
+        const invested = token.amount * token.buyPrice;
+        const current = token.amount * currentPrice;
+        return current - invested;
+      };
+
+      const calculateProfitPercent = (token) => {
+        const profit = calculateProfit(token);
+        const invested = token.amount * token.buyPrice;
+        return invested > 0 ? (profit / invested) * 100 : 0;
+      };
+
+      const totalValue = tokens.reduce((sum, token) => sum + calculateTokenValue(token), 0) + usdcBalance;
+      const totalInvested = tokens.reduce((sum, token) => sum + (token.amount * token.buyPrice), 0) + usdcBalance;
+      const totalProfit = totalValue - totalInvested;
+      const totalProfitPercent = totalInvested > 0 ? (totalProfit / totalInvested) * 100 : 0;
+
+      return React.createElement('div', {
+        className: 'min-h-screen bg-gradient-to-br from-slate-900 via-purple-900 to-slate-900 p-4 pb-20 no-scrollbar',
+        style: { paddingTop: 'env(safe-area-inset-top, 20px)' }
+      }, [
+        // Install Button
+        installPrompt && React.createElement('div', {
+          key: 'install',
+          className: 'fixed top-4 right-4 z-50'
+        }, React.createElement('button', {
+          onClick: installApp,
+          className: 'bg-green-500 text-white px-4 py-2 rounded-lg shadow-lg font-semibold'
+        }, '📲 Εγκατάσταση App')),
+        
+        // Header
+        React.createElement('div', {
+          key: 'header',
+          className: 'bg-white/10 backdrop-blur-lg rounded-2xl p-4 mb-4 border border-white/20'
+        }, [
+          React.createElement('div', {
+            key: 'header-content',
+            className: 'flex justify-between items-center mb-4'
+          }, [
+            React.createElement('h1', {
+              key: 'title',
+              className: 'text-2xl font-bold text-white'
+            }, '📊 Crypto Portfolio'),
+            React.createElement('button', {
+              key: 'refresh',
+              onClick: fetchPrices,
+              disabled: loading,
+              className: 'bg-purple-500 hover:bg-purple-600 text-white px-4 py-2 rounded-lg transition-colors disabled:opacity-50'
+            }, loading ? '⏳' : '🔄')
+          ]),
+          
+          React.createElement('div', {
+            key: 'stats',
+            className: 'grid grid-cols-1 gap-3'
+          }, [
+            React.createElement('div', {
+              key: 'total',
+              className: 'bg-white/5 rounded-xl p-3 border border-white/10'
+            }, [
+              React.createElement('p', {
+                key: 'label1',
+                className: 'text-gray-300 text-xs mb-1'
+              }, 'Συνολική Αξία'),
+              React.createElement('p', {
+                key: 'value1',
+                className: 'text-xl font-bold text-white'
+              }, `$${totalValue.toFixed(2)}`),
+              React.createElement('p', {
+                key: 'eur1',
+                className: 'text-md text-purple-300'
+              }, `€${(totalValue / eurRate).toFixed(2)}`)
+            ]),
+            
+            React.createElement('div', {
+              key: 'profit',
+              className: 'bg-white/5 rounded-xl p-3 border border-white/10'
+            }, [
+              React.createElement('p', {
+                key: 'label2',
+                className: 'text-gray-300 text-xs mb-1'
+              }, 'Κέρδος/Ζημία'),
+              React.createElement('p', {
+                key: 'value2',
+                className: `text-xl font-bold ${totalProfit >= 0 ? 'text-green-400' : 'text-red-400'}`
+              }, `$${totalProfit.toFixed(2)}`),
+              React.createElement('p', {
+                key: 'percent2',
+                className: totalProfit >= 0 ? 'text-green-400' : 'text-red-400'
+              }, `${totalProfit >= 0 ? '📈' : '📉'} ${totalProfitPercent.toFixed(2)}%`)
+            ])
+          ])
+        ]),
+
+        // USDC Balance
+        React.createElement('div', {
+          key: 'usdc',
+          className: 'bg-white/10 backdrop-blur-lg rounded-2xl p-4 mb-4 border border-white/20'
+        }, [
+          React.createElement('h2', {
+            key: 'usdc-title',
+            className: 'text-lg font-bold text-white mb-3'
+          }, '💰 Υπόλοιπο USDC'),
+          React.createElement('input', {
+            key: 'usdc-input',
+            type: 'number',
+            value: usdcBalance,
+            onChange: (e) => updateUsdc(e.target.value),
+            placeholder: '0.00',
+            className: 'w-full bg-white/5 border border-white/20 rounded-lg px-4 py-3 text-white placeholder-gray-400 mb-2'
+          }),
+          React.createElement('p', {
+            key: 'usdc-eur',
+            className: 'text-lg font-bold text-purple-300'
+          }, `€${(usdcBalance / eurRate).toFixed(2)}`)
+        ]),
+
+        // Add Token
+        React.createElement('div', {
+          key: 'add-token',
+          className: 'bg-white/10 backdrop-blur-lg rounded-2xl p-4 mb-4 border border-white/20'
+        }, [
+          React.createElement('h2', {
+            key: 'add-title',
+            className: 'text-lg font-bold text-white mb-3'
+          }, '➕ Προσθήκη Token'),
+          React.createElement('div', {
+            key: 'add-inputs',
+            className: 'space-y-2'
+          }, [
+            React.createElement('input', {
+              key: 'token-input',
+              type: 'text',
+              value: newToken,
+              onChange: (e) => setNewToken(e.target.value),
+              placeholder: 'Σύμβολο (BTC)',
+              className: 'w-full bg-white/5 border border-white/20 rounded-lg px-4 py-2 text-white placeholder-gray-400'
+            }),
+            React.createElement('input', {
+              key: 'amount-input',
+              type: 'number',
+              value: newAmount,
+              onChange: (e) => setNewAmount(e.target.value),
+              placeholder: 'Ποσότητα',
+              className: 'w-full bg-white/5 border border-white/20 rounded-lg px-4 py-2 text-white placeholder-gray-400'
+            }),
+            React.createElement('input', {
+              key: 'price-input',
+              type: 'number',
+              value: newBuyPrice,
+              onChange: (e) => setNewBuyPrice(e.target.value),
+              placeholder: 'Τιμή Αγοράς ($)',
+              className: 'w-full bg-white/5 border border-white/20 rounded-lg px-4 py-2 text-white placeholder-gray-400'
+            }),
+            React.createElement('button', {
+              key: 'add-button',
+              onClick: addToken,
+              className: 'w-full bg-purple-500 hover:bg-purple-600 text-white px-6 py-3 rounded-lg font-semibold'
+            }, '✚ Προσθήκη')
+          ])
+        ]),
+
+        // Token List
+        React.createElement('div', {
+          key: 'token-list',
+          className: 'bg-white/10 backdrop-blur-lg rounded-2xl p-4 border border-white/20'
+        }, [
+          React.createElement('h2', {
+            key: 'list-title',
+            className: 'text-lg font-bold text-white mb-3'
+          }, '📈 Τα Tokens μου'),
+          tokens.length === 0 
+            ? React.createElement('p', {
+                key: 'empty',
+                className: 'text-gray-400 text-center py-8'
+              }, 'Δεν έχετε tokens')
+            : React.createElement('div', {
+                key: 'tokens',
+                className: 'space-y-2'
+              }, tokens.map((token) => {
+                const currentPrice = getCurrentPrice(token.symbol);
+                const value = calculateTokenValue(token);
+                const profit = calculateProfit(token);
+                const profitPercent = calculateProfitPercent(token);
+                
+                return React.createElement('div', {
+                  key: token.id,
+                  className: 'bg-white/5 rounded-xl p-3 border border-white/10'
+                }, [
+                  React.createElement('div', {
+                    key: 'token-header',
+                    className: 'flex justify-between items-start mb-2'
+                  }, [
+                    React.createElement('div', { key: 'token-info' }, [
+                      React.createElement('p', {
+                        key: 'symbol',
+                        className: 'text-white font-bold text-lg'
+                      }, token.symbol),
+                      React.createElement('p', {
+                        key: 'amount',
+                        className: 'text-gray-400 text-sm'
+                      }, `${token.amount} τεμ.`)
+                    ]),
+                    React.createElement('button', {
+                      key: 'delete',
+                      onClick: () => removeToken(token.id),
+                      className: 'bg-red-500/20 text-red-400 px-3 py-1 rounded-lg text-sm'
+                    }, '🗑️')
+                  ]),
+                  React.createElement('div', {
+                    key: 'token-details',
+                    className: 'grid grid-cols-2 gap-2 text-sm'
+                  }, [
+                    React.createElement('div', { key: 'buy' }, [
+                      React.createElement('p', {
+                        key: 'buy-label',
+                        className: 'text-gray-400 text-xs'
+                      }, 'Αγοράς'),
+                      React.createElement('p', {
+                        key: 'buy-value',
+                        className: 'text-white font-semibold'
+                      }, `$${token.buyPrice.toFixed(2)}`)
+                    ]),
+                    React.createElement('div', { key: 'current' }, [
+                      React.createElement('p', {
+                        key: 'current-label',
+                        className: 'text-gray-400 text-xs'
+                      }, 'Τρέχουσα'),
+                      React.createElement('p', {
+                        key: 'current-value',
+                        className: 'text-white font-semibold'
+                      }, `$${currentPrice.toFixed(2)}`)
+                    ]),
+                    React.createElement('div', { key: 'value' }, [
+                      React.createElement('p', {
+                        key: 'value-label',
+                        className: 'text-gray-400 text-xs'
+                      }, 'Αξία'),
+                      React.createElement('p', {
+                        key: 'value-usd',
+                        className: 'text-white font-semibold'
+                      }, `$${value.toFixed(2)}`),
+                      React.createElement('p', {
+                        key: 'value-eur',
+                        className: 'text-purple-300 text-xs'
+                      }, `€${(value / eurRate).toFixed(2)}`)
+                    ]),
+                    React.createElement('div', { key: 'profit' }, [
+                      React.createElement('p', {
+                        key: 'profit-label',
+                        className: 'text-gray-400 text-xs'
+                      }, 'Κέρδος'),
+                      React.createElement('p', {
+                        key: 'profit-value',
+                        className: `font-semibold ${profit >= 0 ? 'text-green-400' : 'text-red-400'}`
+                      }, `$${profit.toFixed(2)}`),
+                      React.createElement('p', {
+                        key: 'profit-percent',
+                        className: profit >= 0 ? 'text-green-400 text-xs' : 'text-red-400 text-xs'
+                      }, `${profit >= 0 ? '📈' : '📉'} ${profitPercent.toFixed(2)}%`)
+                    ])
+                  ])
+                ]);
+              }))
+        ])
+      ]);
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById('app'));
+    root.render(React.createElement(CryptoPortfolio));
+    
+    // Service Worker Registration
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    }
+  </script>
+</body>
+</html>
